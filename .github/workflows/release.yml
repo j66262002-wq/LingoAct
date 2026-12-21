@@ -314,6 +314,12 @@ jobs:
           fi
           (cd builds && shopt -s nullglob && sha256sum -- *.zip *.dmg > SHA256SUMS.txt)
           notes=$(cat <<'MD'
+          ## 從舊版升級
+
+          **目前使用 v1.0.47 或更早版本的老師，這次請從下方手動下載 v1.0.48，選擇原本的教學版本和作業系統。**
+
+          裝好 v1.0.48 後，往後點首頁最下方、開發者署名下的版號，就能檢查是否有新版。
+
           ## 下載
 
           | 版本 | Windows | macOS |
@@ -326,14 +332,15 @@ jobs:
           | 繁體中文版（TC） | `LingoAct-TC.zip` | `LingoAct-TC.dmg` |
           | 國語教學版 | `LingoAct-Guoyu.zip` | `LingoAct-Guoyu.dmg` |
 
-          **Windows：** 解壓縮後執行裡面的 exe。
-          **macOS：** 開啟 dmg，把 App 拖進「應用程式」。同一個檔案支援 Apple Silicon 與 Intel。
+          **Windows：** 更新前先關閉舊版，把 ZIP 解壓縮到原資料夾並覆蓋程式檔。若資料夾內有自己的 `.env`，請保留該檔案。完成後重新執行原本的 EXE。首次安裝可解壓到新資料夾。
+          **macOS：** 先關閉舊版，開啟 DMG，把新版拖進「應用程式」並取代舊版。同一個檔案支援 Apple Silicon 與 Intel。
 
           ## 本次更新
 
-          - 拍照描述會先派送教師原文。AI 在背景調整班級程度，調整失敗時仍可用原題作答。
-          - 自訂測驗會等題目和答案存好後開放作答。出題失敗或逾時時，講者畫面會停止等待並提示重新派送。
-          - 已有 Supabase 專案的教師，請用新版的後端部署精靈更新 Edge Functions。SHA256SUMS.txt 可用來驗證下載檔。
+          - Windows 下次可從首頁直接下載並更新原資料夾。程式會保留 `.env`，更新完成後自動重開。
+          - macOS 下次可從首頁下載並開啟 DMG，再將新版拖進「應用程式」。
+          - 只有 Supabase 專案需要更新時，首頁才會顯示「更新課堂功能」。畫面會列出專案並引導授權，原有課堂、學生作答和 API 金鑰會保留。舊專案首次更新會建立一筆後端版本記錄。
+          - 可使用 `SHA256SUMS.txt` 驗證下載檔。
 
           ## 首次使用
 
