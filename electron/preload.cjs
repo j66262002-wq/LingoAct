@@ -3,6 +3,10 @@ const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('lingoActDesktop', {
   isDesktop: true,
   platform: process.platform,
+  updateInfo: ipcRenderer.sendSync('update:info'),
+  checkForUpdate: () => ipcRenderer.invoke('update:check'),
+  installUpdate: (version) => ipcRenderer.invoke('update:install', version),
+  readBackendRevision: (ref, key) => ipcRenderer.invoke('update:backend-revision', ref, key),
   portableBackend: ipcRenderer.sendSync('config:portable-read'),
   savePortableBackend: (config) => ipcRenderer.sendSync('config:portable-save', config),
   enterPresenterMode: (sessionId) => ipcRenderer.invoke('window:presenter-mode', sessionId),

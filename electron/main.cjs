@@ -13,6 +13,7 @@ const { createHash } = require('node:crypto')
 const { fitAndCentre, overlayBoundsFor } = require('./windowPlacement.cjs')
 const packageMetadata = require('../package.json')
 const { configDirectory, readPortableConfig, savePortableConfig } = require('./portableConfig.cjs')
+const { registerDesktopUpdates, fetchBackendRevision } = require('./desktopUpdates.cjs')
 
 const APP_PROFILES = {
   sc: { appId: 'org.lingoact.sc.desktop', displayName: 'LingoAct-SC' },
@@ -691,6 +692,25 @@ ipcMain.handle('window:presenter-mode', (_event, sessionId) => {
   createOverlayWindow(sessionId)
 })
 
+function fromPresenterHome(event) {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return false
+  const senderUrl = event.sender.getURL()
+  return Boolean(senderUrl && event.senderFrame === event.sender.mainFrame && new URL(senderUrl).hash.split('?')[0] === '#/presenter/new')
+}
+
+registerDesktopUpdates({
+  app, ipcMain, shell,
+  profile: APP_PROFILE_ID,
+  productName: packageMetadata.productName,
+  portable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE),
+  fromHome: fromPresenterHome,
+})
+
+ipcMain.handle('update:backend-revision', (event, ref, key) => {
+  if (!fromPresenterHome(event)) throw new Error('請回到首頁再檢查課堂功能。')
+  return fetchBackendRevision(ref, key)
+})
+
 ipcMain.handle('diagnostics:write', (_event, details) => {
   writeDiagnostic(details)
 })
@@ -951,6 +971,11 @@ app.whenReady().then(() => {
         const portable = await mainWindow.webContents.executeJavaScript('window.lingoActDesktop?.portableBackend')
         const expected = readPortableConfig(PORTABLE_CONFIG_DIRECTORY)
         if (!portable || JSON.stringify(portable) !== JSON.stringify(expected)) throw new Error('Portable configuration did not reach the renderer.')
+        const update = await mainWindow.webContents.executeJavaScript('window.lingoActDesktop?.updateInfo')
+        if (update?.version !== app.getVersion()) throw new Error('The packaged version did not reach the update screen.')
+        if (process.platform === 'win32' && update.supported && !fs.existsSync(path.join(__dirname, 'installWindowsUpdate.ps1'))) {
+          throw new Error('The packaged Windows update helper is missing.')
+        }
         clearTimeout(timeout)
         if (process.platform === 'win32') {
           // A missing display exercises the packaged worker boundary without
