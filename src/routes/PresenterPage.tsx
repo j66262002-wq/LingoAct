@@ -156,6 +156,7 @@ export function PresenterPage() {
   const [exitTickets, setExitTickets] = useState<ExitTicket[]>([])
   const [analysis, setAnalysis] = useState<QuestionAnalysis | null>(null)
   const [quizResults, setQuizResults] = useState<PresenterQuizResults | null>(null)
+  const [quizLoadFailure, setQuizLoadFailure] = useState<{ questionId: string; message: string } | null>(null)
   // 圖上點選 answers are coordinates on the dispatched capture, and the panel
   // never loads that capture for any other type, so it is fetched alongside.
   const [hotspotImageUrl, setHotspotImageUrl] = useState<string | null>(null)
@@ -448,11 +449,16 @@ export function PresenterPage() {
       } else if (loadedQuestion?.type === 'custom_quiz') {
         const presenterToken = getPresenterToken(sessionId) || ''
         if (presenterToken || hasOwnerKey()) {
-          const { data: quizData } = await supabase.functions.invoke('presenter-action', {
+          const { data: quizData, error: quizError } = await supabase.functions.invoke('presenter-action', {
             body: { action: 'get_custom_quiz_results', sessionId, presenterToken, questionId: targetQuestionId },
           })
+          const message = quizError ? await edgeFunctionErrorMessage(quizError, '') : ''
           if (!activityFocus.accepts(snapshot)) return
           setQuizResults((quizData as PresenterQuizResults | null) || null)
+          setQuizLoadFailure(quizError ? { questionId: targetQuestionId, message } : null)
+        } else {
+          setQuizResults(null)
+          setQuizLoadFailure({ questionId: targetQuestionId, message: '' })
         }
         setAudioResponses([])
       } else if (loadedQuestion && ['pronunciation', 'oral_response'].includes(loadedQuestion.type)) {
@@ -503,6 +509,7 @@ export function PresenterPage() {
     setAnswers([])
     setAudioResponses([])
     setQuizResults(null)
+    setQuizLoadFailure(null)
     setAnalysis(null)
     setWallComposition(null)
     setHotspotImageUrl(null)
@@ -537,16 +544,15 @@ export function PresenterPage() {
     loadAll()
   }, [loadAll])
 
-  // Reading quizzes become current before their items finish generating. The
-  // quiz tables are intentionally not in the public Realtime publication, so
-  // there is no insert event to wake the presenter after its first empty read.
-  // Keep asking while the current custom quiz has no quiz row; once it exists,
-  // ordinary answer events drive the usual reloads.
+  // Quizzes become current before their items and keys are ready. The quiz
+  // tables don't publish changes to this window while generation is pending.
+  const currentQuizFailure = quizLoadFailure?.questionId === question?.id ? quizLoadFailure : null
+  const currentQuizResults = quizResults?.quiz && quizResults.quiz.question_id !== question?.id ? null : quizResults
   useEffect(() => {
-    if (question?.type !== 'custom_quiz' || quizResults?.quiz) return
+    if (question?.type !== 'custom_quiz' || currentQuizResults?.quiz || currentQuizFailure) return
     const timer = window.setInterval(() => void loadAll(), 1_500)
     return () => window.clearInterval(timer)
-  }, [loadAll, question?.id, question?.type, quizResults?.quiz])
+  }, [loadAll, question?.id, question?.type, currentQuizResults?.quiz, currentQuizFailure])
 
   // 自訂測驗檢視 opens as its own desktop window with its own React root, and it
   // never loads the session row. Leaving the locale where that window can find
@@ -2264,8 +2270,8 @@ export function PresenterPage() {
 
   const compactWorkspace = Boolean(window.lingoActDesktop && controlsOpen && !selectionMode)
   const waitingForQuiz = workspaceView === 'current' && question?.id === session.current_question_id
-    && question?.type === 'custom_quiz' && !quizResults?.quiz
-  const followUp = question && <TeachingCyclePanel key={question.id} question={question} sessionId={sessionId}
+    && question?.type === 'custom_quiz' && !currentQuizResults?.quiz
+  const followUp = question && (question.type !== 'custom_quiz' || currentQuizResults?.quiz) && <TeachingCyclePanel key={question.id} question={question} sessionId={sessionId}
     presenterToken={getPresenterToken(sessionId) || ''} participants={sortedByJoinedAt(participants)}
     active={session.status === 'active'} onDispatched={showDispatchedQuestion} />
   const currentQuestion = questions.find(item => item.id === session.current_question_id) || null
@@ -2381,7 +2387,12 @@ export function PresenterPage() {
           setReuseListeningClipId(question.listening_clip_id)
           setListeningOpen(true)
         }}>{t('reuseClassAudio')}</button>}
-        {question?.type === 'custom_quiz' ? (
+        {question?.type === 'custom_quiz' ? currentQuizFailure ? (
+          <section className="panel result-panel">
+            <p className="error" role="alert">{uiText(currentQuizFailure.message || t('quizLoadFailed'))}</p>
+            <button type="button" className="ghost-button" onClick={() => void loadAll()}>{t('refresh')}</button>
+          </section>
+        ) : (
           <CustomQuizResult
             key={question.id}
             writingContext={{ track: session.teaching_language, framework: session.level_framework, level: session.level_code }}
@@ -2389,7 +2400,7 @@ export function PresenterPage() {
             isCurrentQuestion={question?.id === session.current_question_id}
             onlineCount={onlineParticipants.length}
             question={question}
-            results={quizResults}
+            results={currentQuizResults}
             onUpdateAnswer={updateCustomQuizAnswer}
             onEditDeck={editDeck}
             onActivateQuestion={activateQuestion}
