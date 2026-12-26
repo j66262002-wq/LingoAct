@@ -4,6 +4,7 @@ import type { FormEvent } from 'react'
 import { ArrowRight, ArrowsClockwise, CircleNotch, Door, ChartBar, Gear, SignIn, Sparkle, Trash, X } from '@phosphor-icons/react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { AppUpdates } from '../components/AppUpdates'
 import { SetupNotice } from '../components/SetupNotice'
 import { LanguagePairFields } from '../components/LanguagePairFields'
 import { resolveTrack } from '../lib/teachingTracks'
@@ -321,6 +322,7 @@ export function PresenterNewPage() {
           {APP_PROFILE.id === 'japanese' ? ` | ${uiText('設計與開發')} ` : ' | Designed and Developed by '}
           <a href="https://www.facebook.com/lienyujen/" rel="noreferrer" target="_blank">Yujen Lien</a>
         </p>
+        <AppUpdates />
       </form>
       {/* Reachable after setup too, so keys can be added or the project changed
           without having to clear the configuration first. */}

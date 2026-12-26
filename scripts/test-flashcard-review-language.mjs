@@ -11,7 +11,7 @@ import { readingAnnotationChunks } from '../supabase/functions/_shared/reading-a
 test('only eligible flashcard review returns direct translations, with the definition as context in either direction', async () => {
   const source = readFileSync('supabase/functions/participant-action/index.ts', 'utf8')
   const start = source.indexOf("      if (action === 'get_flashcard_word_translations')")
-  const end = source.indexOf("      if (action === 'get_custom_quiz')", start)
+  const end = source.indexOf("      if (publication === 'failed')", start)
   const handler = ts.transpile(`(async () => {${source.slice(start, end)}})()`, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None })
   const expectedTerms = [
     { id: 'word-first', word: '找錢', definition: '付錢後把多出的錢退還給客人' },
@@ -37,7 +37,7 @@ test('only eligible flashcard review returns direct translations, with the defin
       },
     }
     const result = await vm.runInNewContext(handler, {
-      action: 'get_flashcard_word_translations', input: { locale: 'vi' },
+      action: 'get_flashcard_word_translations', publication: 'ready', input: { locale: 'vi' },
       quiz: { id: 'deck', requested_type: 'flashcard' }, question: { status },
       supabase, sessionId: 'class', participantId: 'learner', guidanceLanguages: new Set(['vi']),
       jsonResponse: data => data, flashcardReviewTerm,

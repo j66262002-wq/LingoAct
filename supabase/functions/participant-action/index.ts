@@ -22,7 +22,7 @@ import { classLevelInstruction } from '../_shared/teaching.ts'
 import { huayuReadAloudInstruction } from '../_shared/mandarin-pronunciation.ts'
 import { speechAccent, type MandarinAccent } from '../_shared/speech-accent.ts'
 import { prepareFlashcardAudioInBackground } from '../_shared/flashcard-audio.ts'
-import { quizGenerationFailed } from '../_shared/quiz-state.ts'
+import { quizPublicationState } from '../_shared/quiz-state.ts'
 import { participantTeachingCycle } from '../_shared/teaching-cycle.ts'
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void }
@@ -357,16 +357,17 @@ Deno.serve(async (req) => {
       const questionId = typeof input.questionId === 'string' ? input.questionId : ''
       if (!validUuid(questionId)) return jsonResponse({ message: '測驗資料格式不正確。' }, 400)
       const { data: question, error: questionError } = await supabase.from('questions')
-        .select('id, session_id, status, type, title, started_at, answer_seconds, target_participant_ids').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
+        .select('id, session_id, status, type, title, created_at, started_at, answer_seconds, target_participant_ids').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
       if (questionError) throw questionError
       if (!question || question.type !== 'custom_quiz') return jsonResponse({ message: '找不到自訂測驗。' }, 404)
       if (question.target_participant_ids && !question.target_participant_ids.includes(participantId)) return jsonResponse({ message: '這一題沒有派送給你。' }, 403)
       const { data: quiz, error: quizError } = await supabase.from('quizzes').select('*')
         .eq('question_id', questionId).eq('session_id', sessionId).maybeSingle()
       if (quizError) throw quizError
+      const publication = quizPublicationState(question, Boolean(quiz))
 
       if (action === 'get_flashcard_word_translations') {
-        if (quiz?.requested_type !== 'flashcard' || question.status === 'draft') return jsonResponse({ values: {} })
+        if (publication !== 'ready' || quiz?.requested_type !== 'flashcard' || question.status === 'draft') return jsonResponse({ values: {} })
         const [{ data: cards, error: cardError }, { data: classroom, error: classError }] = await Promise.all([
           supabase.from('quiz_items').select('id, prompt_text, prompt_is_word').eq('quiz_id', quiz.id).order('position'),
           supabase.from('sessions').select('teaching_language, guidance_language').eq('id', sessionId).maybeSingle(),
@@ -395,11 +396,12 @@ Deno.serve(async (req) => {
         return jsonResponse(await translateFlashcardReview(supabase, sessionId, locale, classroom?.teaching_language, terms, classroom?.guidance_language))
       }
 
+      if (publication === 'failed') return jsonResponse({ message: 'AI 出題暫時失敗，請等待教師重新派送。' }, 503)
+      if (!quiz || publication === 'pending') {
+        if (action === 'get_custom_quiz') return jsonResponse({ generating: true })
+        return jsonResponse({ message: '自訂測驗仍在出題中，請稍候。' }, 409)
+      }
       if (action === 'get_custom_quiz') {
-        if (!quiz && quizGenerationFailed(question.title)) {
-          return jsonResponse({ message: 'AI 出題暫時失敗，請等待教師重新派送。' }, 503)
-        }
-        if (!quiz) return jsonResponse({ generating: true })
         const [{ data: loadedItems, error: itemError }, { data: attempt, error: attemptError }] = await Promise.all([
           supabase.from('quiz_items').select('*').eq('quiz_id', quiz.id).order('position'),
           supabase.from('quiz_attempts').select('*').eq('quiz_id', quiz.id).eq('participant_id', participantId).maybeSingle(),
@@ -521,8 +523,6 @@ Deno.serve(async (req) => {
         const translated = await translateQuizFeedback(supabase, sessionId, requestedLocale, attempt, answers)
         return jsonResponse({ quiz, items: items || [], ...translated, coachTurns, reviewAnswers, missedWords })
       }
-
-      if (!quiz) return jsonResponse({ message: '自訂測驗仍在出題中，請稍候。' }, 409)
 
       // 寫作教練 with the scaffolding on. One round: the student shows what they
       // have, the coach asks about it, and the student writes the next draft.

@@ -10,10 +10,10 @@ registerHooks({
 
 const classId = crypto.randomUUID()
 
-test('dispatch uses stored class level for same-language and multilingual instructions', async () => {
+test('dispatch uses the stored class level and keeps activities usable when AI work fails', async () => {
   const previousFetch = globalThis.fetch
   const previousDeno = globalThis.Deno
-  let handler, classroom, model, stored, translated
+  let handler, classroom, model, stored, translated, quizRead
   let releaseModel
   const pending = []
   const previousRuntime = globalThis.EdgeRuntime
@@ -39,6 +39,10 @@ test('dispatch uses stored class level for same-language and multilingual instru
     }
     const table = endpoint.pathname.split('/').at(-1)
     if (table === 'sessions' && options.method === 'GET') return Response.json(classroom)
+    if (quizRead && options.method === 'GET') {
+      if (table === 'questions') return Response.json([quizRead.question])
+      if (table === 'quizzes') return Response.json(quizRead.quiz ? [quizRead.quiz] : [])
+    }
     if (table === 'questions' && options.method === 'POST') {
       stored = { ...JSON.parse(options.body), id: crypto.randomUUID() }
       writes++
@@ -101,7 +105,24 @@ test('dispatch uses stored class level for same-language and multilingual instru
     }
     const japanese = await send({ action: 'open_photo_task', promptText: '每天早上做什麼？' })
     assert.equal(japanese.status, 200, await japanese.clone().text())
-    assert.equal(stored.prompt_text, '毎朝、何をしますか。')
+    assert.equal(stored.prompt_text, '每天早上做什麼？')
+    assert.equal(stored.wants_caption, true)
+    await finish()
+    assert.equal(translated.prompt_text, '毎朝、何をしますか。')
+
+    classroom = { teaching_language: 'huayu', level_framework: 'tbcl', level_code: '2' }
+    const lastAdapted = translated
+    model = () => ({ prompt: '請分析你拍的照片。', choices: [] })
+    releaseModel = Promise.withResolvers()
+    const photo = await send({ action: 'open_photo_task', promptText: '拍一張教室的照片，說說你看到了什麼。' })
+    releaseModel.resolve()
+    releaseModel = null
+    assert.equal(photo.status, 200, await photo.clone().text())
+    const { question } = await photo.json()
+    assert.equal(question.prompt_text, '拍一張教室的照片，說說你看到了什麼。')
+    assert.equal(question.wants_caption, true)
+    await finish()
+    assert.equal(translated, lastAdapted)
 
     classroom = { teaching_language: 'putonghua', level_framework: 'hsk', level_code: '2' }
     model = ({ prompt }, instruction) => {
@@ -141,6 +162,21 @@ test('dispatch uses stored class level for same-language and multilingual instru
     }
     await finish()
     assert.equal(calls, beforeOtherTracks)
+
+    const questionId = crypto.randomUUID()
+    quizRead = {
+      question: { title: '出題中，請稍候', created_at: new Date().toISOString() },
+      quiz: { id: crypto.randomUUID() },
+    }
+    const readQuiz = () => send({ action: 'get_custom_quiz_results', questionId })
+    const pendingQuiz = await readQuiz()
+    assert.equal(pendingQuiz.status, 202, await pendingQuiz.clone().text())
+    assert.equal((await pendingQuiz.json()).quiz, null)
+
+    quizRead.question.created_at = new Date(Date.now() - 100_000).toISOString()
+    const abandonedQuiz = await readQuiz()
+    assert.equal(abandonedQuiz.status, 503, await abandonedQuiz.clone().text())
+    assert.equal((await abandonedQuiz.json()).generating, false)
   } finally {
     globalThis.fetch = previousFetch
     globalThis.Deno = previousDeno

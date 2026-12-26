@@ -2,12 +2,23 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { registerHooks } from 'node:module'
 import { activityTitle } from '../supabase/functions/_shared/activity-language.ts'
-import { quizGenerationFailed } from '../supabase/functions/_shared/quiz-state.ts'
+import { quizGenerationFailed, quizPublicationState } from '../supabase/functions/_shared/quiz-state.ts'
 import { FRAMEWORKS, levelInstruction } from '../supabase/functions/_shared/proficiency.ts'
 
 test('failed quiz jobs stop polling in every deployed title language', () => {
   for (const title of ['出題失敗，請重新派送', '出题失败，请重新发送', 'Question generation failed. Please try again.', 'Question generation failed. Please send it again.']) assert.equal(quizGenerationFailed(title), true)
   for (const title of [null, {}, 'Generating...', 'Practice']) assert.equal(quizGenerationFailed(title), false)
+})
+
+test('quiz publication waits for answer keys and expires abandoned jobs', () => {
+  const now = Date.parse('2026-12-21T00:00:00Z')
+  const question = { title: '出題中，請稍候', created_at: new Date(now).toISOString() }
+  assert.equal(quizPublicationState(question, false, now), 'pending')
+  assert.equal(quizPublicationState(question, true, now), 'pending')
+  assert.equal(quizPublicationState(question, false, now + 90_000), 'failed')
+  assert.equal(quizPublicationState(question, true, now + 90_000), 'failed')
+  assert.equal(quizPublicationState({ ...question, title: '出題失敗，請重新派送' }, true, now), 'failed')
+  assert.equal(quizPublicationState({ ...question, title: '課堂練習' }, true, now + 90_000), 'ready')
 })
 
 test('shared default activity titles follow teaching language without changing Traditional Chinese', () => {

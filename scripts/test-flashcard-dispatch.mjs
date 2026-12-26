@@ -6,7 +6,7 @@ import ts from 'typescript'
 
 const source = readFileSync('supabase/functions/participant-action/index.ts', 'utf8')
 const start = source.indexOf("      if (action === 'get_custom_quiz') {")
-const end = source.indexOf("      if (!quiz) return jsonResponse({ message: '自訂測驗仍在出題中", start)
+const end = source.indexOf("      // 寫作教練 with the scaffolding", start)
 const handler = ts.transpile(`(async () => {${source.slice(start, end)}})()`, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None })
 
 test('active flashcards can be read while pronunciation and localized review are pending', { timeout: 2000 }, async () => {

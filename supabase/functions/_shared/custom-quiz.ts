@@ -190,7 +190,7 @@ function retryDelay(attempt: number) {
 }
 
 function retryableStatus(status: number) {
-  return status === 408 || status === 429 || status >= 500
+  return status === 404 || status === 408 || status === 429 || status >= 500
 }
 
 async function requestQuizGeneration(
@@ -199,6 +199,7 @@ async function requestQuizGeneration(
   body: string,
   attempts: number,
   timeoutMilliseconds: number,
+  deadline?: AbortSignal,
 ) {
   let failureMessage = 'network request failed'
   let failureStatus: number | null = null
@@ -209,7 +210,9 @@ async function requestQuizGeneration(
         method: 'POST',
         headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
         body,
-        signal: AbortSignal.timeout(timeoutMilliseconds),
+        signal: deadline
+          ? AbortSignal.any([deadline, AbortSignal.timeout(timeoutMilliseconds)])
+          : AbortSignal.timeout(timeoutMilliseconds),
       })
       if (response.ok) return { response: new Response(await response.text(), { status: response.status, headers: response.headers }), failureMessage: '', failureStatus: null }
 
@@ -259,6 +262,7 @@ export async function generateCustomQuiz(input: {
   // not the same as the generator drifting above them by accident.
   levelStretch?: number
   flashcardContinuation?: { promptIsWord: boolean; covered: string[] }
+  deadline?: AbortSignal
 }) {
   if (!input.sourceUrl && !input.sourceImage && !input.sourceText) throw new Error('No quiz source was supplied.')
   const apiKey = Deno.env.get('GEMINI_API_KEY')
@@ -269,7 +273,7 @@ export async function generateCustomQuiz(input: {
   if (input.sourceImage) {
     sourcePart = { inlineData: input.sourceImage }
   } else if (input.sourceUrl) {
-    const imageResponse = await fetch(input.sourceUrl)
+    const imageResponse = await fetch(input.sourceUrl, { signal: input.deadline })
     if (!imageResponse.ok) throw new Error(`Could not download the quiz source (${imageResponse.status}).`)
     const mimeType = imageResponse.headers.get('content-type') || 'image/png'
     sourcePart = { inlineData: { mimeType, data: bytesToBase64(new Uint8Array(await imageResponse.arrayBuffer())) } }
@@ -380,11 +384,13 @@ ${input.sourceText}` }] : []),
   }
 
   async function generate(complaint = '') {
+    input.deadline?.throwIfAborted()
     const body = requestBodyForModel(complaint)
-    let result = await requestQuizGeneration(apiKey!, model, body, 1, 45_000)
+    let result = await requestQuizGeneration(apiKey!, model, body, 1, input.deadline ? 30_000 : 45_000, input.deadline)
     if (!result.response && fallbackModel && fallbackModel !== model && (result.failureStatus === null || retryableStatus(result.failureStatus))) {
+      input.deadline?.throwIfAborted()
       console.warn(`Gemini quiz generation unavailable on ${model}; retrying with ${fallbackModel}.`)
-      result = await requestQuizGeneration(apiKey!, fallbackModel, body, 1, 30_000)
+      result = await requestQuizGeneration(apiKey!, fallbackModel, body, 1, 30_000, input.deadline)
     }
     if (!result.response) {
       const status = result.failureStatus ? ` (${result.failureStatus})` : ''

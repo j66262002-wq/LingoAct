@@ -14,10 +14,20 @@ declare global {
     appIconDataUrl: string | null
   }
 
+  interface LingoActDesktopRelease {
+    version: string
+    size: number
+    assetName: string
+  }
+
   interface Window {
     lingoActDesktop?: {
       isDesktop: boolean
       platform: string
+      updateInfo?: { version: string; supported: boolean }
+      checkForUpdate?: () => Promise<LingoActDesktopRelease | null>
+      installUpdate?: (version: string) => Promise<{ opened: boolean }>
+      readBackendRevision?: (ref: string, key: string) => Promise<number>
       portableBackend?: { enabled: boolean; config: { ref: string; url: string; key: string; appUrl?: string } | null; path?: string; error?: string }
       savePortableBackend?: (config: { ref: string; key: string; appUrl?: string } | null) => { ok: true } | { ok: false; message: string }
       enterPresenterMode: (sessionId: string) => Promise<void>

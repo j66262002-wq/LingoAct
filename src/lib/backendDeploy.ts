@@ -1,5 +1,7 @@
 // Deploys the backend straight from the app, so nobody has to install the
 import { testBackendConfig } from './supabase'
+import type { BackendConfig } from './supabase'
+import { backendRevision, backendStatusSlug, backendUpdatePlan } from '../../supabase/functions/_shared/backend-revision'
 // Supabase CLI to get started. The request shape mirrors what the CLI sends:
 // multipart/form-data with one JSON `metadata` part and a `file` part per
 // source file, named by its path relative to the project root.
@@ -38,7 +40,8 @@ export const deployableFunctions: string[] = (() => {
     if (slug && !slug.startsWith('_')) slugs.add(slug)
   }
   slugs.delete(FIRST)
-  return [FIRST, ...[...slugs].sort()]
+  slugs.delete(backendStatusSlug)
+  return [FIRST, ...[...slugs].sort(), backendStatusSlug]
 })()
 
 export type DeployStep = {
@@ -143,6 +146,33 @@ async function query(ref: string, token: string, sql: string, whatFailed: string
 export async function runSchema(ref: string, token: string) {
   if (!schemaSql) throw new Error('找不到 schema.sql。')
   await query(ref, token, schemaSql, '建立資料表失敗')
+}
+
+export async function readBackendRevision(config: BackendConfig) {
+  const bridge = window.lingoActDesktop?.readBackendRevision
+  if (!bridge) throw new Error('請使用 LingoAct 桌面版檢查課堂功能。')
+  return bridge(config.ref, config.key)
+}
+
+export async function updateBackend(config: BackendConfig, token: string, onProgress: (completed: number, total: number) => void) {
+  const revision = await readBackendRevision(config)
+  if (revision >= backendRevision) return
+  const plan = backendUpdatePlan(revision)
+  const tasks = [
+    ...(plan.schema ? [() => runSchema(config.ref, token)] : []),
+    ...[...plan.functions, backendStatusSlug].map((slug) => () => deployFunction(config.ref, token, slug)),
+  ]
+  onProgress(0, tasks.length)
+  for (const [index, task] of tasks.entries()) {
+    await task()
+    onProgress(index + 1, tasks.length)
+  }
+  // A just-deployed worker can take a moment to replace the previous revision.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (await readBackendRevision(config) >= backendRevision) return
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+  }
+  throw new Error('更新已送出。請稍候，再檢查課堂功能是否已更新。')
 }
 
 // Confirms the project really has what the app needs. Without this a schema that

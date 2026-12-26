@@ -35,3 +35,6 @@ verify_jwt = false
 
 [functions.annotate-reading]
 verify_jwt = false
+
+[functions.backend-update-status]
+verify_jwt = false

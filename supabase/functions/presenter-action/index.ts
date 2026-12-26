@@ -16,7 +16,7 @@ import { readingQuizFailureMessage } from '../_shared/reading-failure.ts'
 import { recordingForClient } from '../_shared/recording-results.ts'
 import { notifyHandsLowered } from '../_shared/classroom-sync.ts'
 import { activityTitle } from '../_shared/activity-language.ts'
-import { quizGenerationFailed } from '../_shared/quiz-state.ts'
+import { quizPublicationState } from '../_shared/quiz-state.ts'
 import { corsHeaders, jsonResponse, errorDetail } from '../_shared/ai.ts'
 import { attachBoardUrls, BOARD_KINDS } from '../_shared/board.ts'
 const boardKinds = new Set<string>(BOARD_KINDS)
@@ -684,8 +684,10 @@ Deno.serve(async (req) => {
       return jsonResponse({ deleted: true })
     }
 
-    if (action === 'create_file_request') {
+    if (action === 'create_file_request' || action === 'open_photo_task') {
+      const photo = action === 'open_photo_task'
       const promptText = typeof input.promptText === 'string' ? input.promptText.trim().slice(0, 1000) : ''
+      if (photo && !promptText) return jsonResponse({ message: '請先寫出要學生拍什麼、說明什麼。' }, 400)
       const { error: stopError } = await stopActiveQuestions(supabase, sessionId, new Date().toISOString())
       if (stopError) throw stopError
       const { data: question, error } = await supabase.from('questions').insert({
@@ -693,7 +695,8 @@ Deno.serve(async (req) => {
         ...groupAudience,
         type: 'file_upload',
         status: 'active',
-        title: activityTitle(await sessionTrack(), 'file_upload', '檔案上傳'),
+        title: photo ? activityTitle(await sessionTrack(), 'photo', '拍照描述') : activityTitle(await sessionTrack(), 'file_upload', '檔案上傳'),
+        ...(photo ? { wants_caption: true } : {}),
         prompt_text: promptText || null,
       }).select('*').single()
       if (error) throw error
@@ -702,7 +705,7 @@ Deno.serve(async (req) => {
       if (sessionError) throw sessionError
       if (promptText && input.useOriginalPrompt !== true && typeof EdgeRuntime !== 'undefined') {
         EdgeRuntime.waitUntil((async () => {
-          const adapted = await rewritePrompt('file upload', promptText)
+          const adapted = await rewritePrompt(photo ? 'photo description' : 'file upload', promptText)
           if (adapted === promptText) return
           const { error: updateError } = await supabase.from('questions').update({
             translations: { adapted: { prompt_text: adapted } },
@@ -939,40 +942,6 @@ Deno.serve(async (req) => {
       } catch (error) {
         return jsonResponse({ message: errorDetail(error, '無法讀取這張圖片，請再試一次。') }, 503)
       }
-    }
-
-    // 拍照描述. An upload question with no screenshot behind it: the material is
-    // whatever the student walks up to, which is the point of the activity.
-    if (action === 'open_photo_task') {
-      const draftPrompt = typeof input.promptText === 'string' ? input.promptText.trim().slice(0, 1000) : ''
-      if (!draftPrompt) return jsonResponse({ message: '請先寫出要學生拍什麼、說明什麼。' }, 400)
-      const promptText = await rewritePrompt('photo description', draftPrompt)
-
-      // Classroom materials stay in the language the teacher dispatched.
-      const translations = {}
-
-      const stoppedAt = new Date().toISOString()
-      const { error: stopError } = await stopActiveQuestions(supabase, sessionId, stoppedAt)
-      if (stopError) throw stopError
-
-      const { data: question, error: questionError } = await supabase.from('questions').insert({
-        session_id: sessionId,
-        screenshot_id: null,
-        type: 'file_upload',
-        status: 'active',
-        title: activityTitle(await sessionTrack(), 'photo', '拍照描述'),
-        prompt_text: promptText,
-        options: [],
-        translations,
-        allow_multiple: false,
-        wants_caption: true,
-      }).select('*').single()
-      if (questionError) throw questionError
-
-      const { error: sessionError } = await supabase.from('sessions')
-        .update({ current_question_id: question.id }).eq('id', sessionId).eq('status', 'active')
-      if (sessionError) throw sessionError
-      return jsonResponse({ question })
     }
 
     // 即時造句牆. A 問答題 dispatched with the wall switched on in the same call,
@@ -1304,7 +1273,11 @@ Deno.serve(async (req) => {
         sourceUrl = publicData.publicUrl
       }
 
+      // Leave time to store either a complete quiz or the failure before the
+      // Edge worker is stopped, even when Gemini needs a second pass.
+      const quizDeadline = AbortSignal.timeout(60_000)
       const generateQuiz = () => generateCustomQuiz({
+        deadline: quizDeadline,
         sourceUrl: sourceUrl || undefined,
         sourceImage,
         sourceText: sourceText || undefined,
@@ -1871,29 +1844,28 @@ Deno.serve(async (req) => {
     if (action === 'get_custom_quiz_results') {
       const questionId = input.questionId
       if (!validUuid(questionId)) return jsonResponse({ message: '測驗資料格式不正確。' }, 400)
-      const { data: quiz, error: quizError } = await supabase.from('quizzes').select('*')
-        .eq('question_id', questionId).eq('session_id', sessionId).maybeSingle()
+      const [{ data: question, error: questionError }, { data: quiz, error: quizError }] = await Promise.all([
+        supabase.from('questions').select('title, created_at, screenshot_id, share_screenshot, karaoke_cues')
+          .eq('id', questionId).eq('session_id', sessionId).maybeSingle(),
+        supabase.from('quizzes').select('*').eq('question_id', questionId).eq('session_id', sessionId).maybeSingle(),
+      ])
+      if (questionError) throw questionError
       if (quizError) throw quizError
-      if (!quiz) {
-        const { data: pendingQuestion, error: pendingError } = await supabase.from('questions').select('title')
-          .eq('id', questionId).eq('session_id', sessionId).maybeSingle()
-        if (pendingError) throw pendingError
-        if (quizGenerationFailed(pendingQuestion?.title)) {
-          return jsonResponse({ message: 'AI 出題暫時失敗，請重新派送。', generating: false }, 503)
-        }
-        if (pendingQuestion) {
-          return jsonResponse({ generating: true, quiz: null, items: [], attempts: [], answers: [], keys: [], tries: [], screenshot: null }, 202)
-        }
-        return jsonResponse({ message: '找不到自訂測驗。' }, 404)
+      if (!question) return jsonResponse({ message: '找不到自訂測驗。' }, 404)
+      const publication = quizPublicationState(question, Boolean(quiz))
+      if (publication === 'failed') {
+        return jsonResponse({ message: 'AI 出題暫時失敗，請重新派送。', generating: false }, 503)
       }
-      const [{ data: items, error: itemError }, { data: attempts, error: attemptError }, { data: question, error: questionError }, { data: readingPassage, error: passageError }, { data: sessionView, error: sessionViewError }] = await Promise.all([
+      if (!quiz || publication === 'pending') {
+        return jsonResponse({ generating: true, quiz: null, items: [], attempts: [], answers: [], keys: [], tries: [], screenshot: null }, 202)
+      }
+      const [{ data: items, error: itemError }, { data: attempts, error: attemptError }, { data: readingPassage, error: passageError }, { data: sessionView, error: sessionViewError }] = await Promise.all([
         supabase.from('quiz_items').select('*').eq('quiz_id', quiz.id).order('position'),
         supabase.from('quiz_attempts').select('*').eq('quiz_id', quiz.id).order('submitted_at'),
-        supabase.from('questions').select('screenshot_id, share_screenshot, karaoke_cues').eq('id', questionId).eq('session_id', sessionId).single(),
         supabase.from('reading_passages').select('*').eq('question_id', questionId).eq('session_id', sessionId).maybeSingle(),
         supabase.from('sessions').select('anonymous_enabled, level_framework, level_code').eq('id', sessionId).single(),
       ])
-      if (itemError || attemptError || questionError || passageError || sessionViewError) throw itemError || attemptError || questionError || passageError || sessionViewError
+      if (itemError || attemptError || passageError || sessionViewError) throw itemError || attemptError || passageError || sessionViewError
       if (quiz.requested_type === 'flashcard' && items?.some(item => !item.audio_url && item.audio_status === 'pending')) {
         EdgeRuntime.waitUntil(prepareFlashcardAudioInBackground(sessionId, quiz.id, questionId))
       }

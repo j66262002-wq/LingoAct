@@ -8,3 +8,13 @@ export function quizGenerationFailed(title: unknown) {
     '問題を生成できませんでした。もう一度配信してください。',
   ]).has(title)
 }
+
+const pendingTitles = new Set(['出題中，請稍候', '出题中，请稍候', 'Preparing questions…', '問題を準備中…'])
+
+export function quizPublicationState(question: { title: string | null; created_at: string }, hasQuiz: boolean, now = Date.now()) {
+  if (quizGenerationFailed(question.title)) return 'failed'
+  // The title changes after the items and answer keys have both been saved.
+  if (hasQuiz && !pendingTitles.has(question.title ?? '')) return 'ready'
+  // A worker killed mid-generation cannot write a failure to the question.
+  return now - Date.parse(question.created_at) >= 90_000 ? 'failed' : 'pending'
+}

@@ -5081,6 +5081,36 @@ h2 {
   color: var(--text);
 }
 
+.app-update-version {
+  margin: 0;
+  text-align: center;
+}
+
+.app-update-version button {
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.76rem;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.app-update {
+  display: grid;
+  gap: 16px;
+  max-height: 90vh;
+  overflow: auto;
+}
+
+.app-update::backdrop {
+  background: rgb(23 22 26 / 62%);
+}
+
+.app-update-authorization {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
 /* A dialog opened from inside another modal has to clear it, and its own
    backdrop must not inherit the parent's scroll position. */
 .modal-backdrop.is-nested {
